@@ -28,9 +28,10 @@ function check_token_cookies() {
 
 // Display message to alert user to delete wp-employer.php if not used for security reason
 function alert_message_wp_employer_files(){
+    global $WPEMP_PAGE_NAME;
     echo '<div class="mb-4 p-4 bg-yellow-100 border-l-4 border-yellow-500 text-yellow-700">';
     echo '<p class="font-bold">Security Alert</p>';
-    echo '<p>Please delete the wp-employer.php file from your server if you are not using it to prevent unauthorized access to your website.</p>';
+    echo '<p>Please delete the '.$WPEMP_PAGE_NAME.' file from your server if you are not using it to prevent unauthorized access to your website.</p>';
     echo '</div>';
 }
 
@@ -120,6 +121,7 @@ function display_menu() {
     echo '<a href="#" class="text-white hover:text-gray-300 block py-2">Tools</a>';
     echo '<ul class="absolute left-0 mt-2 w-48 bg-gray-800 rounded shadow-lg opacity-0 group-hover:opacity-100 transition-opacity">';
     echo '<li><a href="/' . $WPEMP_PAGE_NAME . '?page=generate_new_admin" class="block px-4 py-2 text-white hover:bg-gray-700">Generate New Admin</a></li>';
+    echo '<li><a href="/' . $WPEMP_PAGE_NAME . '?page=scan_bigger_content" class="block px-4 py-2 text-white hover:bg-gray-700">Scan Bigger Content</a></li>';
     echo '</ul>';
     echo '</li>';
 
@@ -336,6 +338,180 @@ function generate_new_admin() {
     mysqli_close($conn);
 }
 
+// Function bytes format for human readable file size
+function _fs($bytes, $precision = 2) {
+    $units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    $factor = floor((strlen($bytes) - 1) / 3);
+    return sprintf("%.{$precision}f", $bytes / pow(1024, $factor)) . ' ' . $units[$factor];
+}
+
+// Function Compress Images
+function compress_image($file_path) {
+    $image_info = getimagesize($file_path);
+    $mime_type = $image_info['mime'];
+
+    if ($mime_type === 'image/jpeg') {
+        $image = imagecreatefromjpeg($file_path);
+        imagejpeg($image, $file_path, 60); // Adjust quality as needed
+        imagedestroy($image);
+    } elseif ($mime_type === 'image/png') {
+        $image = imagecreatefrompng($file_path);
+        imagepng($image, $file_path, 9); // Adjust compression level as needed
+        imagedestroy($image);
+    }
+}
+
+// Scan Bigger Content
+function scan_bigger_content() {
+    echo '<div class="p-6"><h2 class="text-2xl font-bold">Scan Bigger Content</h2><p>Discover files bigger than a specified size.</p></div>';
+
+    // Scan WP Content
+    $directory = __DIR__.'/wp-content';
+    $wp_content_files = scandir($directory);
+
+    echo '<ul class="p-6">';
+    // Check debug.log file
+    if ( file_exists($directory . '/debug.log') ) {
+        $debug_log_size = filesize($directory . '/debug.log');
+        if ($debug_log_size > 1000) {
+            echo '<li><p class="text-red-500">debug.log - size ' . _fs($debug_log_size) . '</p></li>';
+        }
+    }
+
+    // loop through wp-content/uploads files and folders
+    $directory_uploads = __DIR__.'/wp-content/uploads';
+    $wp_content_files = scandir($directory_uploads);
+    foreach ($wp_content_files as $file) {
+        if ($file === '.' || $file === '..') {
+            continue;
+        }
+        $file_path = $directory_uploads . '/' . $file;
+        if (is_file($file_path)) {
+            $file_size = filesize($file_path);
+            if ($file_size > 5000000) { // bigger than 5MB
+                echo '<li><p class="text-red-500">' . $file . ' - size ' . _fs($file_size) . '</p></li>';
+            }
+        } elseif (is_dir($file_path)) {
+            // If it's a directory, scan the files inside it
+            $sub_files = scandir($file_path);
+            foreach ($sub_files as $sub_file) {
+                if ($sub_file === '.' || $sub_file === '..' || !is_numeric(str_replace('-', '', $sub_file))) {
+                    continue;
+                }
+                $sub_file_path = $file_path . '/' . $sub_file;
+                echo '<li><p class="text-black opacity-50">Check ' . $file_path . ' (Folder)</p></li>';
+                if (is_file($sub_file_path)) {
+                    $sub_file_size = filesize($sub_file_path);
+                    if ($sub_file_size > 5000000) { // bigger than 5MB
+                        echo '<li><p class="text-red-500">' . $sub_file . ' - size ' . _fs($sub_file_size) . '</p></li>';
+                    }
+                } elseif (is_dir($sub_file_path)) {
+                    // If it's a directory, scan the files inside it
+                    $sub_sub_file_path = scandir($sub_file_path);
+                    foreach ($sub_sub_file_path as $sub_sub_file) {
+                        $scaled_exist = false;
+                        $delete_button = '';
+                        if ($sub_sub_file === '.' || $sub_sub_file === '..') {
+                            continue;
+                        }
+                        $final_file_path = $sub_file_path . '/' . $sub_sub_file;
+                        // echo '<li><p class="text-black opacity-50">Check ' . $final_file_path . ' (Folder)</p></li>';
+                        if (is_file($final_file_path)) {
+                            $final_file_size = filesize($final_file_path);
+                            $file_url = str_replace(__DIR__, '', $final_file_path);
+                            // get width and height of image file to check if it's bigger than 2000px for width or height
+                            list($width, $height) = getimagesize($final_file_path);
+                            if ($final_file_size > 1000000) { // bigger than 5MB
+                                // Check if is extension of image file (jpg, jpeg, png) to add compress action link
+                                $file_extension = pathinfo($final_file_path, PATHINFO_EXTENSION);
+                                // Check if has "-scaled" file in the same folder to avoid duplicate compress action link for the same image file (because WordPress will create a "-scaled" file if the original image is bigger than 2560px for width or height)
+                                $scaled_file_path = str_replace('.' . $file_extension, '-scaled.' . $file_extension, $final_file_path);
+                                if (file_exists($scaled_file_path)) {
+                                    $scaled_exist = true;
+                                    $delete_button = '|<a target="_blank" href="?page=delete_not_scaled_image_action&file=' . urlencode($final_file_path) . '" class="inline-flex text-black underline">Delete Not Scaled</a>';
+                                }
+
+                                if (in_array(strtolower($file_extension), ['jpg', 'jpeg', 'png'])) {
+                                    echo '<li><p class="text-red-500">' . $sub_sub_file . ' - size ' . _fs($final_file_size) . ' - '.$width.'x'.$height.' <span class="font-mono text-black text-sm">[<a target="_blank" href="?page=compress_image_action&file=' . urlencode($final_file_path) . '" class="inline-flex text-blue-500 underline">Compress</a>|<a target="_blank" href="' . $file_url . '" class="inline-flex text-blue-500 underline">View</a>' . $delete_button . ']</span></p></li>';
+                                } else {
+                                    echo '<li><p class="text-red-500">' . $sub_sub_file . ' - size ' . _fs($final_file_size) . ' - '.$width.'x'.$height.' <span class="font-mono text-black text-sm">[<a target="_blank" href="' . $file_url . '" class="inline-flex text-blue-500 underline">View</a>' . $delete_button . ']</span></p></li>';}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    echo '</ul>';
+    
+    $not_scaled_images = get_not_scaled_images();
+    if (count($not_scaled_images) > 0) {
+
+        // If exists scaled files create a button to delete all not scaled files
+        echo '<div class="p-6 bg-yellow-100 border border-yellow-500 m-6">There are some files that have a "-scaled" version which means the original file is not scaled by WordPress and can be compressed to save space. Please review the list above and click the "Delete Not Scaled" link to delete the original file if you don\'t need it anymore. <br> Or you can click the button below to delete all not scaled files at once. <br> <br>';
+
+        // Display list of files that have a "-scaled" version to inform user about which files will be deleted if click the button to delete all not scaled files
+        echo '<ul class="mb-4">';
+        foreach ($not_scaled_images as $not_scaled_image) {
+            $file_url = str_replace(__DIR__, '', $not_scaled_image);
+            $scaled_url = str_replace('.' . pathinfo($not_scaled_image, PATHINFO_EXTENSION), '-scaled.' . pathinfo($not_scaled_image, PATHINFO_EXTENSION), $file_url);
+            echo '<li><p class="text-red-500">' . basename($not_scaled_image) . ' <span class="font-mono text-black text-sm">[<a target="_blank" href="' . $file_url . '" class="inline-flex text-blue-500 underline">View</a>|<a target="_blank" href="' . $scaled_url . '" class="inline-flex text-blue-500 underline">View Scaled</a>]</span></p></li>';
+        }
+        echo '</ul>';
+        
+        // Javascript Function to confirm before delete all not scaled files
+        echo '<script>function confirmDeleteAll() {
+            if (confirm("Are you sure you want to delete all not scaled images? This action cannot be undone.")) {
+                window.location.href = "?page=delete_not_scaled_image_action&file=all";
+            }
+        }</script>';
+        
+        // Button to delete all not scaled files
+        echo '<a href="javascript:void(0);" onclick="confirmDeleteAll();" class="bg-red-500 text-white py-2 px-4 rounded hover:bg-red-600">Delete All Not Scaled Images</a></p></div>';
+
+    }
+}
+
+// Get Not Scalend Images to return array of file path
+function get_not_scaled_images() {
+    $not_scaled_images = [];
+    $directory_uploads = __DIR__.'/wp-content/uploads';
+    $wp_content_files = scandir($directory_uploads);
+    foreach ($wp_content_files as $file) {
+        if ($file === '.' || $file === '..') {
+            continue;
+        }
+        $file_path = $directory_uploads . '/' . $file;
+        if (is_dir($file_path)) {
+            // If it's a directory, scan the files inside it
+            $sub_files = scandir($file_path);
+            foreach ($sub_files as $sub_file) {
+                if ($sub_file === '.' || $sub_file === '..' || !is_numeric(str_replace('-', '', $sub_file))) {
+                    continue;
+                }
+                $sub_file_path = $file_path . '/' . $sub_file;
+                if (is_dir($sub_file_path)) {
+                    // If it's a directory, scan the files inside it
+                    $sub_sub_file_path = scandir($sub_file_path);
+                    foreach ($sub_sub_file_path as $sub_sub_file) {
+                        if ($sub_sub_file === '.' || $sub_sub_file === '..') {
+                            continue;
+                        }
+                        $final_file_path = $sub_file_path . '/' . $sub_sub_file;
+                        // Check if has "-scaled" file in the same folder to avoid add the scaled image to the not scaled list
+                        $scaled_file_path = str_replace('.' . pathinfo($final_file_path, PATHINFO_EXTENSION), '-scaled.' . pathinfo($final_file_path, PATHINFO_EXTENSION), $final_file_path);
+                        if (file_exists($final_file_path) && file_exists($scaled_file_path)) {
+                            $not_scaled_images[] = $final_file_path;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return $not_scaled_images;
+}
+
 // Main Logic
 if (!check_token_cookies()) {
     $login_output = handle_login();
@@ -369,6 +545,41 @@ if (!check_token_cookies()) {
             }
         } elseif ($page === 'generate_new_admin') {
             generate_new_admin();
+        } elseif ($page === 'scan_bigger_content') {
+            scan_bigger_content();
+        } elseif ($page === 'compress_image_action') {
+            if (isset($_GET['file'])) {
+                $file_to_compress = $_GET['file'];
+                if (file_exists($file_to_compress)) {
+                    compress_image($file_to_compress);
+                    echo '<div class="p-6"><h2 class="text-2xl font-bold">Compress Image</h2><p class="text-green-500">Image compressed successfully.</p></div>';
+                } else {
+                    echo '<div class="p-6"><h2 class="text-2xl font-bold">Compress Image</h2><p class="text-red-500">Error: File not found.</p></div>';
+                }
+            } else {
+                echo '<div class="p-6"><h2 class="text-2xl font-bold">Compress Image</h2><p class="text-red-500">Error: No file specified.</p></div>';
+            }
+        } elseif ($page === 'delete_not_scaled_image_action') {
+            if (isset($_GET['file'])) {
+                $file_to_delete = $_GET['file'];
+                if (file_exists($file_to_delete)) {
+                    unlink($file_to_delete);
+                    echo '<div class="p-6"><h2 class="text-2xl font-bold">Delete Not Scaled Image</h2><p class="text-green-500">Not scaled image deleted successfully.</p></div>';
+                } elseif ($file_to_delete === 'all') {
+                    // Get all not scaled images and delete them
+                    $not_scaled_images = get_not_scaled_images();
+                    foreach ($not_scaled_images as $not_scaled_image) {
+                        if (file_exists($not_scaled_image)) {
+                            unlink($not_scaled_image);
+                        }
+                    }
+                    echo '<div class="p-6"><h2 class="text-2xl font-bold">Delete Not Scaled Image</h2><p class="text-green-500">All not scaled images deleted successfully.</p></div>';
+                } else {
+                    echo '<div class="p-6"><h2 class="text-2xl font-bold">Delete Not Scaled Image</h2><p class="text-red-500">Error: File not found.</p></div>';
+                }
+            } else {
+                echo '<div class="p-6"><h2 class="text-2xl font-bold">Delete Not Scaled Image</h2><p class="text-red-500">Error: No file specified.</p></div>';
+            }
         } else {
             echo '<div class="p-6"><h2 class="text-2xl font-bold">Unknown Page</h2><p>The requested page does not exist.</p></div>';
         }

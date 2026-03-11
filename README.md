@@ -16,3 +16,8 @@ ATTENTION: WP Employer is on fly tool, not leave this file available online if n
 - **Export DB**: Create a dump.sql database that you can download to trasfer it
 - **Export Files**: Create a ZIP archive of files that you can download to transfer it
 - **Generate New Admin**: Create a new admin user with the same credentials of WP Employer
+- **Scan Bigger Content**: Check on WP-Content to find content with file weight upper to 1MB and suggest some actions to solve.
+
+# Changelog
+
+11.03.24: Fix for wrong message about file wp-employer.php to remove
